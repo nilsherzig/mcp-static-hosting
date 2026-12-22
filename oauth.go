@@ -69,14 +69,28 @@ func (s *store) oauthRoutes(mux *http.ServeMux) {
 }
 
 var consentPage = template.Must(template.New("consent").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect {{.Client}}</title>
 <style>
-body{background:#f3f7f6;color:#152e30;font:16px/1.6 system-ui;margin:0;padding:16px}
-main{max-width:410px;margin:10vh auto;background:white;border:1px solid #dfe5e7;padding:32px;border-radius:20px}
-h1{font-size:25px;line-height:1.2}small{color:#08665d;font-weight:650}
-button{color:white;background:#08665d;font:inherit;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
-button+button{background:#eef3f4;color:#152e30}
+body{background:#fafafa;color:#222;font:15px/1.55 system-ui;margin:0;padding:16px}
+main{max-width:410px;margin:10vh auto;background:white;border:1px solid #e1e1e1;padding:clamp(20px,5vw,32px);border-radius:12px}
+h1{font-size:24px;line-height:1.2;margin:8px 0 20px}
+small{color:#626262;font-weight:600}
+form{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px}
+button{color:white;background:#222;font:inherit;font-weight:550;border:1px solid transparent;border-radius:8px;padding:8px 16px;cursor:pointer}
+button+button{background:white;border-color:#d4d4d4;color:#333}
+button:hover{background:#454545}
+button+button:hover{background:#ececec}
+button:focus-visible{outline:2px solid #888;outline-offset:3px}
+@media(prefers-color-scheme:dark){
+  body{background:#151515;color:#ececec}
+  main{background:#191919;border-color:#343434}
+  small{color:#bababa}
+  button{background:#ececec;color:#191919}
+  button+button{background:#242424;color:#e5e5e5;border-color:#454545}
+  button:hover{background:white}
+  button+button:hover{background:#383838}
+}
 </style></head>
 <body><main><small>MCP Static Hosting</small><h1>Connect {{.Client}}?</h1>
 <p>Grant access to all tools, including future tools. {{.Client}} can read, publish, rename and restore files.</p>
