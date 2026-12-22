@@ -115,6 +115,7 @@ func (s *store) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cookie := &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 300}
+	logger(r.Context()).Info("oauth consent", "client", client.Name, "method", r.Method)
 	if r.Method == "GET" {
 		nonce := rand.Text()
 		cookie.Value = base64.RawURLEncoding.EncodeToString(digest(nonce + r.URL.RawQuery))
@@ -153,6 +154,7 @@ func (s *store) authorize(w http.ResponseWriter, r *http.Request) {
 	} else {
 		params.Set("error", "access_denied")
 	}
+	logger(r.Context()).Info("oauth decision", "client", client.Name, "allowed", params.Has("code"))
 	http.Redirect(w, r, client.Redirect+"?"+params.Encode(), http.StatusSeeOther)
 }
 
@@ -168,7 +170,10 @@ func (s *store) validTarget(q url.Values) bool {
 var verifierPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 
 func (s *store) exchange(w http.ResponseWriter, r *http.Request) {
-	fail := func(code string) { sendJSON(w, 400, map[string]string{"error": code}) }
+	fail := func(code string) {
+		logger(r.Context()).Warn("oauth exchange rejected", "reason", code)
+		sendJSON(w, 400, map[string]string{"error": code})
+	}
 	if r.ParseForm() != nil || !s.validTarget(r.PostForm) {
 		fail("invalid_request")
 		return
@@ -239,6 +244,7 @@ func (s *store) exchange(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
+	logger(r.Context()).Info("oauth exchange", "client", client.Name, "grant_type", form.Get("grant_type"))
 	sendJSON(w, 200, map[string]any{"token_type": "Bearer", "access_token": access, "expires_in": ttl, "refresh_token": refresh, "scope": "all"})
 }
 

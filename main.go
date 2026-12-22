@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,6 +27,7 @@ type revisions struct {
 
 func (s *store) mcpHandler(token string) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "static-mcp-hosting", Version: "0.1.0"}, nil)
+	server.AddReceivingMiddleware(logMCP)
 	mcp.AddTool(server, &mcp.Tool{Name: "artifact_list", Description: "List public artifacts or one artifact's versions, newest first."}, func(ctx context.Context, _ *mcp.CallToolRequest, in listing) (*mcp.CallToolResult, revisions, error) {
 		items, err := s.list(ctx, in.Path)
 		return nil, revisions{items}, err
@@ -86,6 +88,7 @@ func (s *store) routes(token string) http.Handler {
 }
 
 func main() {
+	configureLogging(os.Stdout, os.Getenv("LOG_FORMAT"))
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -112,7 +115,7 @@ func main() {
 	}
 	defer s.db.Close()
 	serve := func(addr string, h http.Handler) {
-		srv := http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
+		srv := http.Server{Addr: addr, Handler: logHTTP(h), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
 		log.Fatal(srv.ListenAndServe())
 	}
 	if internal := os.Getenv("TRUSTED_CONSENT_ADDR"); internal != "" {
@@ -125,6 +128,6 @@ func main() {
 		s.oauth = true
 		go serve(internal, s.consentHandler())
 	}
-	log.Printf("Serving %s on %s", base, addr)
+	slog.Info("server started", "base_url", base, "listen", addr, "oauth", s.oauth)
 	serve(addr, s.routes(token))
 }

@@ -162,6 +162,7 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 		return zero, err
 	}
 	if c.Expected != r.Version || c.Path != r.Path {
+		logger(ctx).Warn("artifact conflict", "path", r.Path, "current_version", r.Version, "expected_version", c.Expected)
 		return zero, fmt.Errorf("path in use or stale version, fetch %q (currently v%d) before updating", r.Path, r.Version)
 	}
 	if c.NewPath != "" {
@@ -237,6 +238,7 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 	if err := tx.Commit(); err != nil {
 		return zero, err
 	}
+	logger(ctx).Info("artifact saved", "path", r.Path, "version", r.Version, "restored_from", c.Restore, "moved", c.Path != r.Path, "size", len(body), "media_type", r.MediaType)
 	s.mu.Lock()
 	close(s.changed)
 	s.changed = make(chan struct{})
