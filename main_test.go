@@ -250,6 +250,12 @@ func TestEmbeddedVersionLink(t *testing.T) {
 		h.ServeHTTP(w, req)
 		body := w.Body.String()
 		embedded := dest == "iframe"
+		if !strings.Contains(body, `name="color-scheme" content="light dark"`) || !strings.Contains(body, "prefers-color-scheme:dark") {
+			t.Fatalf("missing early theme for %q", dest)
+		}
+		if !embedded && strings.Index(body, "classList.add('pending')") < 0 {
+			t.Fatal("missing frame loading guard")
+		}
 		if w.Code != 200 || strings.Contains(body, "parent.postMessage") != embedded || strings.Contains(body, "<iframe") == embedded {
 			t.Fatalf("bad response for %q", dest)
 		}

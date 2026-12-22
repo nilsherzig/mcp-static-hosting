@@ -7,6 +7,9 @@
 <title>{{.Current.Name}} · v{{.Current.Version}}</title>
 <style>
 *{box-sizing:border-box}
+html{color-scheme:light dark;background:#fff}
+iframe{background:inherit}
+.pending iframe{visibility:hidden}
 body{margin:0;height:100dvh;display:flex;flex-direction:column;font:14px/1.4 system-ui,sans-serif;color:#222222;background:#fff}
 header,summary,a,nav,section{display:flex;align-items:center;gap:12px}
 header{padding:10px 20px;border-bottom:1px solid #e1e1e1;position:relative;background:#fafafa}
@@ -25,7 +28,8 @@ aside a{padding:10px;border-radius:7px;justify-content:space-between}
 iframe,main{width:100%;border:0;flex:1;min-height:0}
 main{display:grid;place-items:center}
 @media(prefers-color-scheme:dark){
-  body{color:#ececec;background:#151515}
+  html,body{background:#151515}
+  body{color:#ececec}
   header{background:#191919;border-color:#343434}
   time,small{color:#bababa}
   a,summary{color:#e5e5e5}
@@ -35,6 +39,18 @@ main{display:grid;place-items:center}
 }
 @media(max-width:700px){header{padding:9px 12px;gap:6px}section{display:grid;gap:2px}summary svg:first-child{display:none}nav{gap:7px}summary{padding:7px}time{font-size:11px}}
 </style>
+{{if not .Download}}
+<script nonce="{{.Nonce}}">
+// Cover the initial blank frame until the artifact paints its own background.
+const root = document.documentElement
+root.classList.add('pending')
+function reveal() { root.classList.remove('pending') }
+document.addEventListener('load', event => {
+  if (event.target instanceof HTMLIFrameElement) reveal()
+}, true)
+setTimeout(reveal, 1500)
+</script>
+{{end}}
 </head>
 <body>
 <header>

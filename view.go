@@ -77,8 +77,10 @@ func (s *store) view(w http.ResponseWriter, r *http.Request) {
 	// A link in the sandbox navigates its own frame. Hand the resolved URL
 	// to the outer viewer without rendering another viewer inside it.
 	if r.Header.Get("Sec-Fetch-Dest") == "iframe" {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'self'; base-uri 'none'")
-		fmt.Fprintf(w, `<!doctype html><script nonce="%s">parent.postMessage({artifactURL:location.href},location.origin)</script>`, nonce)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; frame-ancestors 'self'; base-uri 'none'")
+		fmt.Fprintf(w, `<!doctype html><meta name="color-scheme" content="light dark">
+<style nonce="%[1]s">html{background:#fff}@media(prefers-color-scheme:dark){html{background:#151515}}</style>
+<script nonce="%[1]s">parent.postMessage({artifactURL:location.href},location.origin)</script>`, nonce)
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"'; connect-src 'self'; default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
