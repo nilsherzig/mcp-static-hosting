@@ -50,6 +50,9 @@ func TestOAuth(t *testing.T) {
 	check(private, get(strings.Replace(authorize, "S256", "plain", 1)), 400)
 	check(private, get(strings.Replace(authorize, "connector_platform_oauth_redirect", "wrong", 1)), 400)
 	w = check(private, get(authorize), 200)
+	if w.Header().Get("Referrer-Policy") != "origin" {
+		t.Fatal("consent POST requires a non-null Origin")
+	}
 	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(w.Body.String())[1]
 	cookie := w.Result().Cookies()[0]
 	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {

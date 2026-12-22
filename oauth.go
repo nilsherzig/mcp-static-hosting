@@ -98,7 +98,7 @@ func (s *store) consentHandler() http.Handler {
 func (s *store) authorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "origin")
 	if r.Method != "GET" && r.Method != "POST" {
 		http.Error(w, "Method not allowed", 405)
 		return
