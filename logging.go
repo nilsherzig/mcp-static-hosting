@@ -13,9 +13,20 @@ import (
 
 type requestKey struct{}
 
+type requestInfo struct {
+	log     *slog.Logger
+	version int
+}
+
+func setVersion(r *http.Request, version int) {
+	if info, ok := r.Context().Value(requestKey{}).(*requestInfo); ok {
+		info.version = version
+	}
+}
+
 func logger(ctx context.Context) *slog.Logger {
-	if l, ok := ctx.Value(requestKey{}).(*slog.Logger); ok {
-		return l
+	if info, ok := ctx.Value(requestKey{}).(*requestInfo); ok {
+		return info.log
 	}
 	return slog.Default()
 }
@@ -60,12 +71,21 @@ func (w *observedResponse) Flush() { _ = w.FlushError() }
 func logHTTP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		l := slog.With("request_id", rand.Text())
-		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, l))
+		info := &requestInfo{log: slog.With("request_id", rand.Text())}
+		r = r.WithContext(context.WithValue(r.Context(), requestKey{}, info))
 		response := &observedResponse{ResponseWriter: w}
 		next.ServeHTTP(response, r)
 		if r.Pattern == "GET /-/health" && response.status == 204 {
 			return
+		}
+		l := info.log
+		if key, ok := requested(r); ok {
+			l = l.With("path", key.Path)
+			if info.version > 0 {
+				l = l.With("version", info.version)
+			} else if key.Version > 0 {
+				l = l.With("version", key.Version)
+			}
 		}
 		level := slog.LevelInfo
 		if response.status >= 500 {

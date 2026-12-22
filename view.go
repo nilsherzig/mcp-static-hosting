@@ -57,6 +57,7 @@ func (s *store) view(w http.ResponseWriter, r *http.Request) {
 	if key.Version != 0 {
 		selected = items[len(items)-key.Version]
 	}
+	setVersion(r, selected.Version)
 	if selected.Deleted {
 		http.NotFound(w, r)
 		return
@@ -154,6 +155,7 @@ func (s *store) events(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		setVersion(r, version)
 		if deleted {
 			if sent == 0 {
 				http.NotFound(w, r)

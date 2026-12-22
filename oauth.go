@@ -267,15 +267,25 @@ func (s *store) authenticated(r *http.Request, token string) bool {
 	if !ok || bearer == "" {
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(bearer), []byte(token)) == 1 {
-		return true
+	client := "shared-token"
+	if subtle.ConstantTimeCompare([]byte(bearer), []byte(token)) != 1 {
+		if !s.oauth {
+			return false
+		}
+		var id string
+		if err := s.db.QueryRowContext(r.Context(), "SELECT client FROM oauth_sessions WHERE access=? AND access_expires>?", digest(bearer), time.Now().Unix()).Scan(&id); err != nil {
+			return false
+		}
+		known, ok := clients[id]
+		if !ok {
+			return false
+		}
+		client = known.Name
 	}
-	if !s.oauth {
-		return false
+	if info, ok := r.Context().Value(requestKey{}).(*requestInfo); ok {
+		info.log = info.log.With("client", client)
 	}
-	var exists bool
-	err := s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM oauth_sessions WHERE access=? AND access_expires>?)", digest(bearer), time.Now().Unix()).Scan(&exists)
-	return err == nil && exists
+	return true
 }
 
 func (s *store) challenge(w http.ResponseWriter) {
