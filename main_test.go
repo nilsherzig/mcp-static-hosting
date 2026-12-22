@@ -265,3 +265,21 @@ func TestEmbeddedVersionLink(t *testing.T) {
 		t.Fatal("changed the original file")
 	}
 }
+
+func TestViewerInstructions(t *testing.T) {
+	h := testStore(t, ":memory:").routes("token")
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+	} {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer token")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if !strings.Contains(w.Body.String(), historyInstructions) {
+			t.Fatal(w.Body.String())
+		}
+	}
+}
