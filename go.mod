@@ -1,4 +1,4 @@
-module github.com/nilsherzig/static-mcp-hosting
+module github.com/nilsherzig/mcp-static-hosting
 
 go 1.27
 

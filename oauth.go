@@ -78,7 +78,7 @@ h1{font-size:25px;line-height:1.2}small{color:#08665d;font-weight:650}
 button{color:white;background:#08665d;font:inherit;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
 button+button{background:#eef3f4;color:#152e30}
 </style></head>
-<body><main><small>Static MCP Hosting</small><h1>Connect {{.Client}}?</h1>
+<body><main><small>MCP Static Hosting</small><h1>Connect {{.Client}}?</h1>
 <p>Grant access to all tools, including future tools. {{.Client}} can read, publish, rename and restore files.</p>
 <p>Every saved version is public and stays in the history.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}">

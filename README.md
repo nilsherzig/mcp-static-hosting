@@ -1,4 +1,4 @@
-# Static MCP Hosting
+# MCP Static Hosting
 
 Publish single files over Streamable HTTP MCP. Each save is immediately visible and adds an immutable SQLite revision. HTML runs in a sandboxed iframe with a version picker above it.
 

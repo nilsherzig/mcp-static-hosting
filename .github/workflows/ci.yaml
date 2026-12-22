@@ -58,5 +58,5 @@ jobs:
           GH_TOKEN: ${{ secrets.HOMELAB_DISPATCH_TOKEN }}
         run: |
           gh api --silent --method POST \
-            repos/nilsherzig/k3s-homelab/actions/workflows/static-mcp-hosting.yaml/dispatches \
+            repos/nilsherzig/k3s-homelab/actions/workflows/mcp-static-hosting.yaml/dispatches \
             -f ref=main

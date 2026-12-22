@@ -1,4 +1,4 @@
-/static-mcp-hosting
+/mcp-static-hosting
 *.db
 *.db-*
 .env

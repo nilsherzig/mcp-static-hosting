@@ -26,7 +26,7 @@ type revisions struct {
 }
 
 func (s *store) mcpHandler(token string) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "static-mcp-hosting", Version: "0.1.0"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-static-hosting", Version: "0.1.0"}, nil)
 	server.AddReceivingMiddleware(logMCP)
 	mcp.AddTool(server, &mcp.Tool{Name: "artifact_list", Description: "List public artifacts or one artifact's versions, newest first."}, func(ctx context.Context, _ *mcp.CallToolRequest, in listing) (*mcp.CallToolResult, revisions, error) {
 		items, err := s.list(ctx, in.Path)
