@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Current.Name}} · v{{.Current.Version}}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;font:14px/1.4 system-ui,sans-serif;color:#182b32;background:#fff}
+header,summary,a,nav,section{display:flex;align-items:center;gap:12px}
+header{padding:10px 20px;border-bottom:1px solid #dfe5e7;position:relative;background:#fafcfc}
+section{min-width:0;flex:1}
+svg,nav{flex:none}
+strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+time,small{font-size:12px;color:#586970;font-variant-numeric:tabular-nums}
+a,summary{color:#08665d;text-decoration:none;font-weight:550;cursor:pointer}
+summary,main a{border:1px solid #cddbdc;background:white;border-radius:8px;padding:7px 12px;gap:8px}
+summary::-webkit-details-marker{display:none}
+summary:hover,a:hover,a[aria-current]{background:#e5f4f0}
+details[open] summary svg:last-child{transform:rotate(180deg)}
+aside{position:absolute;right:16px;top:calc(100% - 4px);width:min(310px,94vw);max-height:70dvh;overflow:auto;background:white;border:1px solid #dfe5e7;border-radius:12px;padding:5px;box-shadow:0 10px 32px #112c3926}
+aside a{padding:10px;border-radius:7px;justify-content:space-between}
+iframe,main{width:100%;border:0;flex:1;min-height:0}
+main{display:grid;place-items:center}
+@media(max-width:700px){header{padding:9px 12px;gap:6px}section{display:grid;gap:2px}header>svg,summary svg:first-child{display:none}nav{gap:7px}summary{padding:7px}time{font-size:11px}}
+</style>
+</head>
+<body>
+<header>
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+<rect width="30" height="30" rx="8" fill="#08665d"/>
+<path d="M6 11l9-5 9 5-9 5z" fill="#fff"/>
+<path d="M6 15l9 5 9-5M6 19l9 5 9-5" fill="none" stroke="#9de8d1" stroke-width="1.7" stroke-linejoin="round"/>
+</svg>
+<section>
+<strong title="{{.Current.Name}}">{{.Current.Name}}</strong>
+<time datetime="{{.Current.Updated.Format "2006-01-02T15:04:05Z"}}">Updated {{.Current.Updated.Format "02 Jan 2006 · 15:04 UTC"}}</time>
+</section>
+<nav>
+{{if .Pinned}}<a href="/{{.Latest.Path}}">Latest</a>{{end}}
+<details>
+<summary aria-label="Version history, version {{.Current.Version}}">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg>
+v{{.Current.Version}}
+<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" stroke="currentColor" fill="none" stroke-width="1.5"/></svg>
+</summary>
+<aside>
+{{range .History}}
+<a href="/{{$.Latest.Path}}/v/{{.Version}}" {{if eq .Version $.Current.Version}}aria-current="true"{{end}}>
+<span>v{{.Version}}{{if eq .Version $.Latest.Version}} · Latest{{end}}</span>
+<small>{{.Updated.Format "02 Jan 2006 · 15:04:05 UTC"}}</small>
+</a>
+{{end}}
+</aside>
+</details>
+</nav>
+</header>
+{{if .Download}}<main><a href="/{{.Latest.Path}}/v/{{.Current.Version}}/raw" download="{{.Current.Path}}">Download {{.Current.Name}}</a></main>
+{{else}}<iframe title="{{.Current.Name}}" sandbox="allow-scripts" src="/{{.Latest.Path}}/v/{{.Current.Version}}/raw"></iframe>{{end}}
+{{if not .Pinned}}
+<script nonce="{{.Nonce}}">
+const events = new EventSource('/{{.Latest.Path}}/events')
+events.onmessage = event => {
+  if (Number(event.data) > {{.Latest.Version}}) {
+    events.close()
+    location.reload()
+  }
+}
+</script>
+{{end}}
+</body>
+</html>

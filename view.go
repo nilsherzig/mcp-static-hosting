@@ -1,0 +1,162 @@
+package main
+
+import (
+	"bytes"
+	"crypto/rand"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed view.html
+var page string
+var viewer = template.Must(template.New("viewer").Parse(page))
+
+func requested(r *http.Request) (lookup, bool) {
+	key := lookup{Path: r.PathValue("path")}
+	if v := r.PathValue("version"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || strconv.Itoa(n) != v {
+			return key, false
+		}
+		key.Version = n
+	}
+	return key, validPath.MatchString(key.Path)
+}
+
+func serverError(w http.ResponseWriter, err error) {
+	log.Print(err)
+	http.Error(w, "Internal error", 500)
+}
+
+func (s *store) view(w http.ResponseWriter, r *http.Request) {
+	key, ok := requested(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	items, err := s.list(r.Context(), key.Path)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if len(items) == 0 || key.Version > len(items) {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	latest := items[0]
+	if latest.Path != key.Path {
+		target := "/" + latest.Path
+		if key.Version != 0 {
+			target += "/v/" + strconv.Itoa(key.Version)
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+		return
+	}
+	selected := latest
+	if key.Version != 0 {
+		selected = items[len(items)-key.Version]
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	nonce := rand.Text()
+	w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"'; connect-src 'self'; default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	err = viewer.Execute(w, struct {
+		Nonce            string
+		Current, Latest  revision
+		History          []revision
+		Pinned, Download bool
+	}{nonce, selected, latest, items, key.Version != 0, selected.MediaType == "application/pdf" || selected.MediaType == "application/octet-stream"})
+	if err != nil {
+		log.Print(err)
+	}
+}
+
+func (s *store) raw(w http.ResponseWriter, r *http.Request) {
+	key, ok := requested(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, rev, b, err := s.read(r.Context(), s.db, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; img-src data: blob: https: 'self'; font-src data: https:; media-src data: blob: https:; connect-src https:; frame-ancestors 'self'; base-uri 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	typ := rev.MediaType
+	if strings.HasPrefix(typ, "text/") {
+		typ += "; charset=utf-8"
+	}
+	if typ == "application/octet-stream" || typ == "application/pdf" {
+		w.Header().Set("Content-Disposition", "attachment")
+	}
+	w.Header().Set("Content-Type", typ)
+	http.ServeContent(w, r, rev.Path, rev.Updated, bytes.NewReader(b))
+}
+
+// Subscribe before reading the current version so a concurrent save cannot
+// fall between the initial snapshot and the first notification.
+func (s *store) events(w http.ResponseWriter, r *http.Request) {
+	key, ok := requested(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ctrl := http.NewResponseController(w)
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	var sent int
+	for {
+		s.mu.Lock()
+		changed := s.changed
+		s.mu.Unlock()
+		var version int
+		err := s.db.QueryRowContext(r.Context(), "SELECT version FROM revisions WHERE "+byPath+" ORDER BY version DESC LIMIT 1", key.Path).Scan(&version)
+		if err != nil {
+			if sent == 0 && errors.Is(err, sql.ErrNoRows) {
+				http.NotFound(w, r)
+			} else if sent == 0 {
+				serverError(w, err)
+			}
+			return
+		}
+		if sent == 0 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Accel-Buffering", "no")
+		}
+		if version != sent {
+			fmt.Fprintf(w, "data: %d\n\n", version)
+			sent = version
+			if ctrl.Flush() != nil {
+				return
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changed:
+		case <-heartbeat.C:
+			ctrl.SetWriteDeadline(time.Now().Add(time.Minute))
+			fmt.Fprint(w, ": keepalive\n\n")
+			if ctrl.Flush() != nil {
+				return
+			}
+		}
+	}
+}
