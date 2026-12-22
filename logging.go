@@ -84,7 +84,7 @@ func logMCP(next mcp.MethodHandler) mcp.MethodHandler {
 		l := logger(ctx)
 		if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
 			switch p.Name {
-			case "artifact_save", "artifact_list", "artifact_get":
+			case "artifact_save", "artifact_list", "artifact_get", "artifact_delete":
 				l = l.With("tool", p.Name)
 			default:
 				l = l.With("tool", "unknown")

@@ -47,12 +47,20 @@ func (s *store) view(w http.ResponseWriter, r *http.Request) {
 		serverError(w, err)
 		return
 	}
-	if len(items) == 0 || key.Version > len(items) {
+	if len(items) == 0 || key.Version > len(items) || items[0].Deleted {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	latest := items[0]
+	selected := latest
+	if key.Version != 0 {
+		selected = items[len(items)-key.Version]
+	}
+	if selected.Deleted {
+		http.NotFound(w, r)
+		return
+	}
 	if latest.Path != key.Path {
 		target := "/" + latest.Path
 		if key.Version != 0 {
@@ -60,10 +68,6 @@ func (s *store) view(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 		return
-	}
-	selected := latest
-	if key.Version != 0 {
-		selected = items[len(items)-key.Version]
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	nonce := rand.Text()
@@ -86,7 +90,12 @@ func (s *store) raw(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_, rev, b, err := s.read(r.Context(), s.db, key)
+	// Check the selected file and its latest revision in the same snapshot.
+	var rev revision
+	var b []byte
+	err := s.db.QueryRowContext(r.Context(), `SELECT path,media_type,body FROM revisions AS r WHERE `+byPath+`
+ AND version=? AND deleted=0 AND
+ (SELECT deleted FROM revisions WHERE artifact=r.artifact ORDER BY version DESC LIMIT 1)=0`, key.Path, key.Version).Scan(&rev.Path, &rev.MediaType, &b)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -106,7 +115,8 @@ func (s *store) raw(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
 	w.Header().Set("Content-Type", typ)
-	http.ServeContent(w, r, rev.Path, rev.Updated, bytes.NewReader(b))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, rev.Path, time.Time{}, bytes.NewReader(b))
 }
 
 // Subscribe before reading the current version so a concurrent save cannot
@@ -126,12 +136,22 @@ func (s *store) events(w http.ResponseWriter, r *http.Request) {
 		changed := s.changed
 		s.mu.Unlock()
 		var version int
-		err := s.db.QueryRowContext(r.Context(), "SELECT version FROM revisions WHERE "+byPath+" ORDER BY version DESC LIMIT 1", key.Path).Scan(&version)
+		var deleted bool
+		err := s.db.QueryRowContext(r.Context(), "SELECT version,deleted FROM revisions WHERE "+byPath+" ORDER BY version DESC LIMIT 1", key.Path).Scan(&version, &deleted)
 		if err != nil {
 			if sent == 0 && errors.Is(err, sql.ErrNoRows) {
 				http.NotFound(w, r)
 			} else if sent == 0 {
 				serverError(w, err)
+			}
+			return
+		}
+		if deleted {
+			if sent == 0 {
+				http.NotFound(w, r)
+			} else {
+				fmt.Fprintf(w, "data: %d\n\n", version)
+				ctrl.Flush()
 			}
 			return
 		}

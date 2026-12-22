@@ -51,12 +51,12 @@ v{{.Current.Version}}
 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4" stroke="currentColor" fill="none" stroke-width="1.5"/></svg>
 </summary>
 <aside>
-{{range .History}}
+{{range .History}}{{if not .Deleted}}
 <a href="/{{$.Latest.Path}}/v/{{.Version}}" {{if eq .Version $.Current.Version}}aria-current="true"{{end}}>
 <span>v{{.Version}}{{if eq .Version $.Latest.Version}} · Latest{{end}}</span>
 <small>{{.Updated.Format "02 Jan 2006 · 15:04:05 UTC"}}</small>
 </a>
-{{end}}
+{{end}}{{end}}
 </aside>
 </details>
 </nav>

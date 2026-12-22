@@ -42,9 +42,18 @@ func openStore(file, base string) (*store, error) {
   updated TEXT NOT NULL,
   media_type TEXT NOT NULL,
   body BLOB NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (artifact, version)
  );
  CREATE INDEX IF NOT EXISTS paths ON revisions(path, artifact);`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	var hasDeleted bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('revisions') WHERE name='deleted')").Scan(&hasDeleted); err == nil && !hasDeleted {
+		_, err = db.Exec("ALTER TABLE revisions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -53,6 +62,7 @@ func openStore(file, base string) (*store, error) {
 }
 
 type revision struct {
+	Deleted    bool      `json:"deleted"`
 	Path       string    `json:"path"`
 	Name       string    `json:"name"`
 	Version    int       `json:"version"`
@@ -74,7 +84,13 @@ type lookup struct {
 	Version int    `json:"version,omitempty" jsonschema:"Positive version number. Omit for latest."`
 }
 
+type deletion struct {
+	Path     string `json:"path" jsonschema:"Current artifact path."`
+	Expected int    `json:"expected_version" jsonschema:"Current version from artifact_get."`
+}
+
 type change struct {
+	remove    bool
 	Restore   int     `json:"restore_version,omitempty" jsonschema:"Copy content and media type from this positive version into a new revision. Keeps the current name and path unless explicitly changed."`
 	Path      string  `json:"path" jsonschema:"Current path or desired path on creation. Use lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit. Max 100 characters."`
 	Expected  int     `json:"expected_version" jsonschema:"0 creates a new artifact. Otherwise supply the current version from artifact_get."`
@@ -88,6 +104,10 @@ type change struct {
 var validPath = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 
 func (r *revision) links(base string) {
+	if r.Deleted {
+		r.URL, r.VersionURL, r.RawURL = "", "", ""
+		return
+	}
 	r.URL = base + "/" + r.Path
 	r.VersionURL = fmt.Sprintf("%s/v/%d", r.URL, r.Version)
 	r.RawURL = r.VersionURL + "/raw"
@@ -97,14 +117,14 @@ type reader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-const fields = "path,name,version,updated,media_type"
+const fields = "path,name,version,updated,media_type,deleted"
 const byPath = "artifact=(SELECT artifact FROM revisions WHERE path=? LIMIT 1)"
 
 func (s *store) read(ctx context.Context, q reader, key lookup) (string, revision, []byte, error) {
 	var id, stamp string
 	var r revision
 	var body []byte
-	err := q.QueryRowContext(ctx, "SELECT artifact,"+fields+",body FROM revisions WHERE "+byPath+" AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1", key.Path, key.Version, key.Version).Scan(&id, &r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &body)
+	err := q.QueryRowContext(ctx, "SELECT artifact,"+fields+",body FROM revisions WHERE "+byPath+" AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1", key.Path, key.Version, key.Version).Scan(&id, &r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted, &body)
 	if err != nil {
 		return "", r, nil, err
 	}
@@ -131,7 +151,7 @@ func (s *store) list(ctx context.Context, path string) ([]revision, error) {
 	for rows.Next() {
 		var r revision
 		var stamp string
-		if err := rows.Scan(&r.Path, &r.Name, &r.Version, &stamp, &r.MediaType); err != nil {
+		if err := rows.Scan(&r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted); err != nil {
 			return nil, err
 		}
 		r.Updated, err = time.Parse(time.RFC3339Nano, stamp)
@@ -165,6 +185,10 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 		logger(ctx).Warn("artifact conflict", "path", r.Path, "current_version", r.Version, "expected_version", c.Expected)
 		return zero, fmt.Errorf("path in use or stale version, fetch %q (currently v%d) before updating", r.Path, r.Version)
 	}
+	if r.Deleted && c.Restore == 0 {
+		return zero, errors.New("artifact is offline, use restore_version with a file revision to republish all versions")
+	}
+	r.Deleted = c.remove
 	if c.NewPath != "" {
 		var taken bool
 		err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM revisions WHERE path=? AND artifact<>?)", c.NewPath, id).Scan(&taken)
@@ -188,11 +212,13 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 	if c.MediaType != "" {
 		r.MediaType = c.MediaType
 	}
-	if c.Restore != 0 {
+	if c.remove {
+		body = []byte{}
+	} else if c.Restore != 0 {
 		if c.Restore < 1 || c.Content != nil || c.MediaType != "" || c.Encoding != "" {
 			return zero, errors.New("restore_version requires a positive version and no content, media_type or encoding")
 		}
-		err = tx.QueryRowContext(ctx, "SELECT media_type,body FROM revisions WHERE artifact=? AND version=?", id, c.Restore).Scan(&r.MediaType, &body)
+		err = tx.QueryRowContext(ctx, "SELECT media_type,body FROM revisions WHERE artifact=? AND version=? AND deleted=0", id, c.Restore).Scan(&r.MediaType, &body)
 		if errors.Is(err, sql.ErrNoRows) {
 			return zero, errors.New("version not found")
 		}
@@ -231,14 +257,14 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 	r.Version++
 	r.Updated = time.Now().UTC()
 	r.links(s.base)
-	_, err = tx.ExecContext(ctx, "INSERT INTO revisions (artifact,"+fields+",body) VALUES(?,?,?,?,?,?,?)", id, r.Path, r.Name, r.Version, r.Updated.Format(time.RFC3339Nano), r.MediaType, body)
+	_, err = tx.ExecContext(ctx, "INSERT INTO revisions (artifact,"+fields+",body) VALUES(?,?,?,?,?,?,?,?)", id, r.Path, r.Name, r.Version, r.Updated.Format(time.RFC3339Nano), r.MediaType, r.Deleted, body)
 	if err != nil {
 		return zero, err
 	}
 	if err := tx.Commit(); err != nil {
 		return zero, err
 	}
-	logger(ctx).Info("artifact saved", "path", r.Path, "version", r.Version, "restored_from", c.Restore, "moved", c.Path != r.Path, "size", len(body), "media_type", r.MediaType)
+	logger(ctx).Info("artifact saved", "deleted", r.Deleted, "path", r.Path, "version", r.Version, "restored_from", c.Restore, "moved", c.Path != r.Path, "size", len(body), "media_type", r.MediaType)
 	s.mu.Lock()
 	close(s.changed)
 	s.changed = make(chan struct{})

@@ -93,8 +93,8 @@ button:focus-visible{outline:2px solid #888;outline-offset:3px}
 }
 </style></head>
 <body><main><small>MCP Static Hosting</small><h1>Connect {{.Client}}?</h1>
-<p>Grant access to all tools, including future tools. {{.Client}} can read, publish, rename and restore files.</p>
-<p>Every saved version is public and stays in the history.</p>
+<p>Grant access to all tools, including future tools. {{.Client}} can read, publish, rename, unpublish and restore files.</p>
+<p>All versions are public while a file is published. Taking it offline keeps its history.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <button name="decision" value="allow">Allow access</button> <button name="decision" value="deny">Cancel</button></form>
 </main></body></html>`))

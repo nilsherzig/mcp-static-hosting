@@ -85,6 +85,28 @@ func TestWorkflow(t *testing.T) {
 	if got := call("list", `{}`); strings.Count(got, `"version":`) != 1 {
 		t.Fatal(got)
 	}
+	marker := call("delete", `{"path":"vpn","expected_version":4}`)
+	if !strings.Contains(marker, `"deleted":true`) || !strings.Contains(marker, `"version":5`) {
+		t.Fatal(marker)
+	}
+	for _, path := range []string{"/vpn", "/guide"} {
+		for _, suffix := range []string{"", "/events", "/v/1", "/v/1/raw", "/v/4/raw", "/v/5", "/v/5/raw"} {
+			request("GET", path+suffix, "", "", 404)
+		}
+	}
+	if got := call("get", `{"path":"vpn","version":2}`); !strings.Contains(got, `"content":"two"`) {
+		t.Fatal(got)
+	}
+	call("save", `{"path":"vpn","expected_version":5,"restore_version":2}`)
+	if got := request("GET", "/vpn/v/6/raw", "", "", 200).Body.String(); got != "two" {
+		t.Fatal(got)
+	}
+	request("GET", "/guide/v/1/raw", "", "", 200)
+	request("GET", "/vpn/v/5/raw", "", "", 404)
+	request("GET", "/vpn/v/5", "", "", 404)
+	if strings.Contains(request("GET", "/vpn", "", "", 200).Body.String(), "/v/5") {
+		t.Fatal("deletion marker linked")
+	}
 	call("save", `{"path":"blob","expected_version":0,"media_type":"application/octet-stream","encoding":"base64","content":"/wA="}`)
 	if got := call("get", `{"path":"blob"}`); !strings.Contains(got, `"content":"/wA="`) {
 		t.Fatal(got)
@@ -172,4 +194,44 @@ func TestLiveUpdates(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestOfflineMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "existing.db")
+	s := testStore(t, file)
+	ctx := t.Context()
+	if _, err := s.save(ctx, change{Path: "demo", Content: new("first")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("ALTER TABLE revisions DROP COLUMN deleted"); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Close()
+	s = testStore(t, file)
+	if _, err := s.save(ctx, change{Path: "demo", Expected: 0, remove: true}); err == nil {
+		t.Fatal("stale delete")
+	}
+	if _, err := s.save(ctx, change{Path: "demo", Expected: 1, remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.db.Close()
+	s = testStore(t, file)
+	for _, c := range []change{
+		{Path: "demo", Expected: 2, remove: true},
+		{Path: "demo", Expected: 2, Content: new("replace")},
+		{Path: "demo", Expected: 2, NewPath: "other"},
+		{Path: "demo", Expected: 2, Restore: 2},
+		{Path: "demo", Expected: 1, Restore: 1},
+	} {
+		if _, err := s.save(ctx, c); err == nil {
+			t.Fatal("invalid save on offline artifact")
+		}
+	}
+	if _, err := s.save(ctx, change{Path: "demo", Expected: 2, Restore: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, r, b, err := s.read(ctx, s.db, lookup{Path: "demo"})
+	if err != nil || r.Deleted || r.Version != 3 || string(b) != "first" {
+		t.Fatal("restore after restart failed")
+	}
 }
