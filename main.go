@@ -25,10 +25,13 @@ type revisions struct {
 	Items []revision `json:"items"`
 }
 
-const historyInstructions = "The viewer already provides a version picker. Omit links to earlier versions from the artifact unless the user explicitly requests them."
+const (
+	accessInstructions  = "Pages are private: links open only in a browser after the user signs in. Without that session a link returns the sign-in page, so read files with artifact_get."
+	historyInstructions = "The viewer already provides a version picker. Omit links to earlier versions from the artifact unless the user explicitly requests them."
+)
 
 func (s *store) mcpHandler(token string) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-static-hosting", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: historyInstructions})
+	server := mcp.NewServer(&mcp.Implementation{Name: "mcp-static-hosting", Version: "0.1.0"}, &mcp.ServerOptions{Instructions: accessInstructions + " " + historyInstructions})
 	server.AddReceivingMiddleware(logMCP)
 	mcp.AddTool(server, &mcp.Tool{Name: "artifact_list", Description: "List artifacts including offline ones, or one history newest first. A deleted entry records when the artifact went offline."}, func(ctx context.Context, _ *mcp.CallToolRequest, in listing) (*mcp.CallToolResult, revisions, error) {
 		items, err := s.list(ctx, in.Path)
@@ -52,7 +55,7 @@ func (s *store) mcpHandler(token string) http.Handler {
 		}
 		return nil, f, err
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "artifact_save", Description: "Publish a public file, replace the whole file, rename or move it. Each save appends a version. Use restore_version to roll back. Restoring an offline artifact republishes all file versions. " + historyInstructions}, func(ctx context.Context, _ *mcp.CallToolRequest, in change) (*mcp.CallToolResult, revision, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "artifact_save", Description: "Publish a private file, replace the whole file, rename or move it. Each save appends a version. Use restore_version to roll back. Restoring an offline artifact republishes all file versions. " + accessInstructions + " " + historyInstructions}, func(ctx context.Context, _ *mcp.CallToolRequest, in change) (*mcp.CallToolResult, revision, error) {
 		r, err := s.save(ctx, in)
 		return nil, r, err
 	})
