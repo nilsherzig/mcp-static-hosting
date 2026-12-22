@@ -22,16 +22,11 @@ aside{position:absolute;right:16px;top:calc(100% - 4px);width:min(310px,94vw);ma
 aside a{padding:10px;border-radius:7px;justify-content:space-between}
 iframe,main{width:100%;border:0;flex:1;min-height:0}
 main{display:grid;place-items:center}
-@media(max-width:700px){header{padding:9px 12px;gap:6px}section{display:grid;gap:2px}header>svg,summary svg:first-child{display:none}nav{gap:7px}summary{padding:7px}time{font-size:11px}}
+@media(max-width:700px){header{padding:9px 12px;gap:6px}section{display:grid;gap:2px}summary svg:first-child{display:none}nav{gap:7px}summary{padding:7px}time{font-size:11px}}
 </style>
 </head>
 <body>
 <header>
-<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
-<rect width="30" height="30" rx="8" fill="#08665d"/>
-<path d="M6 11l9-5 9 5-9 5z" fill="#fff"/>
-<path d="M6 15l9 5 9-5M6 19l9 5 9-5" fill="none" stroke="#9de8d1" stroke-width="1.7" stroke-linejoin="round"/>
-</svg>
 <section>
 <strong title="{{.Current.Name}}">{{.Current.Name}}</strong>
 <time datetime="{{.Current.Updated.Format "2006-01-02T15:04:05Z"}}">Updated {{.Current.Updated.Format "02 Jan 2006 · 15:04 UTC"}}</time>
