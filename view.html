@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Current.Name}} · v{{.Current.Version}}</title>
 <style>
@@ -22,6 +23,15 @@ aside{position:absolute;right:16px;top:calc(100% - 4px);width:min(310px,94vw);ma
 aside a{padding:10px;border-radius:7px;justify-content:space-between}
 iframe,main{width:100%;border:0;flex:1;min-height:0}
 main{display:grid;place-items:center}
+@media(prefers-color-scheme:dark){
+  body{color:#e5edef;background:#14191c}
+  header{background:#181f23;border-color:#323d42}
+  time,small{color:#afbdc4}
+  a,summary{color:#83dfcf}
+  summary,main a,aside{background:#20292e;border-color:#415057}
+  aside{box-shadow:0 10px 32px #0006}
+  summary:hover,a:hover,a[aria-current]{background:#244440}
+}
 @media(max-width:700px){header{padding:9px 12px;gap:6px}section{display:grid;gap:2px}summary svg:first-child{display:none}nav{gap:7px}summary{padding:7px}time{font-size:11px}}
 </style>
 </head>
