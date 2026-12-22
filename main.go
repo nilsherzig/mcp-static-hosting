@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
+
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -49,9 +49,8 @@ func (s *store) mcpHandler(token string) http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "Unauthorized", 401)
+		if !s.authenticated(r, token) {
+			s.challenge(w)
 			return
 		}
 		handler.ServeHTTP(w, r)
@@ -60,6 +59,9 @@ func (s *store) mcpHandler(token string) http.Handler {
 
 func (s *store) routes(token string) http.Handler {
 	mux := http.NewServeMux()
+	if s.oauth {
+		s.oauthRoutes(mux)
+	}
 	mux.HandleFunc("GET /-/health", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.db.PingContext(r.Context()); err != nil {
 			serverError(w, err)
@@ -69,6 +71,10 @@ func (s *store) routes(token string) http.Handler {
 	})
 	mux.Handle("POST /mcp", http.MaxBytesHandler(http.NewCrossOriginProtection().Handler(s.mcpHandler(token)), 16<<20))
 	mux.HandleFunc("GET /mcp", func(w http.ResponseWriter, r *http.Request) {
+		if !s.authenticated(r, token) {
+			s.challenge(w)
+			return
+		}
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "POST required", 405)
 	})
@@ -105,10 +111,20 @@ func main() {
 		log.Fatal(err)
 	}
 	defer s.db.Close()
-	srv := http.Server{Addr: addr, Handler: s.routes(token), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
-	log.Printf("Serving %s on %s", base, addr)
-	if err := srv.ListenAndServe(); err != nil {
-		log.Print(err)
-		os.Exit(1)
+	serve := func(addr string, h http.Handler) {
+		srv := http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
+		log.Fatal(srv.ListenAndServe())
 	}
+	if internal := os.Getenv("TRUSTED_CONSENT_ADDR"); internal != "" {
+		if u.Scheme != "https" {
+			log.Fatal("OAuth requires an HTTPS BASE_URL")
+		}
+		if _, err := s.db.Exec(oauthSchema); err != nil {
+			log.Fatal(err)
+		}
+		s.oauth = true
+		go serve(internal, s.consentHandler())
+	}
+	log.Printf("Serving %s on %s", base, addr)
+	serve(addr, s.routes(token))
 }

@@ -19,6 +19,7 @@ import (
 const maxSize = 2 << 20
 
 type store struct {
+	oauth   bool
 	db      *sql.DB
 	base    string
 	mu      sync.Mutex

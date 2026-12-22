@@ -16,3 +16,5 @@ Connect to `http://127.0.0.1:8080/mcp` with `Authorization: Bearer $MCP_TOKEN`.
 **All versions are public.** Use `/guide` for auto-refreshing latest, `/guide/v/1` for a snapshot and `/guide/v/1/raw` for the file. Old paths stay reserved. Limit 2 MiB per revision. Use self-contained HTML or absolute HTTPS asset URLs.
 
 Run one replica behind HTTPS. Set `BASE_URL` to the public origin and `MCP_TOKEN` to a random secret. The container listens on port 8080 and stores `DATABASE_PATH` at `/data/artifacts.db`. Mount writable storage at `/data`.
+
+For ChatGPT or Claude, choose OAuth on `/mcp` with automatic client identification (CIMD). Set `TRUSTED_CONSENT_ADDR=:8081` **only behind an authenticating proxy**. Route only `/oauth/authorize` through login to that isolated port and block direct access. Anyone reaching it can grant all tools. Keep discovery, token exchange and MCP on port 8080. Grants expire after 30 days.
