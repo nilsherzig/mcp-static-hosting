@@ -63,8 +63,18 @@ v{{.Current.Version}}
 </header>
 {{if .Download}}<main><a href="/{{.Latest.Path}}/v/{{.Current.Version}}/raw" download="{{.Current.Path}}">Download {{.Current.Name}}</a></main>
 {{else}}<iframe title="{{.Current.Name}}" sandbox="allow-scripts" src="/{{.Latest.Path}}/v/{{.Current.Version}}/raw"></iframe>{{end}}
-{{if not .Pinned}}
 <script nonce="{{.Nonce}}">
+const frame = document.querySelector('iframe')
+window.addEventListener('message', event => {
+  if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return
+  const href = event.data?.artifactURL
+  if (typeof href !== 'string' || !URL.canParse(href)) return
+  const url = new URL(href)
+  if (url.origin !== location.origin || url.username || url.password) return
+  if (!/^\/[a-z0-9][a-z0-9._-]{0,99}(?:\/v\/[1-9][0-9]*)?$/.test(url.pathname) || url.pathname === '/mcp') return
+  location.replace(url.href)
+})
+{{if not .Pinned}}
 const events = new EventSource('/{{.Latest.Path}}/events')
 events.onmessage = event => {
   if (Number(event.data) > {{.Latest.Version}}) {
@@ -72,7 +82,7 @@ events.onmessage = event => {
     location.reload()
   }
 }
-</script>
 {{end}}
+</script>
 </body>
 </html>

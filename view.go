@@ -70,9 +70,17 @@ func (s *store) view(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	nonce := rand.Text()
-	w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"'; connect-src 'self'; default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Add("Vary", "Sec-Fetch-Dest")
+	nonce := rand.Text()
+	// A link in the sandbox navigates its own frame. Hand the resolved URL
+	// to the outer viewer without rendering another viewer inside it.
+	if r.Header.Get("Sec-Fetch-Dest") == "iframe" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'self'; base-uri 'none'")
+		fmt.Fprintf(w, `<!doctype html><script nonce="%s">parent.postMessage({artifactURL:location.href},location.origin)</script>`, nonce)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"'; connect-src 'self'; default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	err = viewer.Execute(w, struct {
 		Nonce            string
 		Current, Latest  revision

@@ -235,3 +235,33 @@ func TestOfflineMigration(t *testing.T) {
 		t.Fatal("restore after restart failed")
 	}
 }
+
+func TestEmbeddedVersionLink(t *testing.T) {
+	s := testStore(t, ":memory:")
+	html := `<a href="/demo/v/1">Version 1</a>`
+	if _, err := s.save(t.Context(), change{Path: "demo", Content: &html}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.routes("local")
+	for _, dest := range []string{"iframe", "document", ""} {
+		req := httptest.NewRequest("GET", "/demo/v/1", nil)
+		req.Header.Set("Sec-Fetch-Dest", dest)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		body := w.Body.String()
+		embedded := dest == "iframe"
+		if w.Code != 200 || strings.Contains(body, "parent.postMessage") != embedded || strings.Contains(body, "<iframe") == embedded {
+			t.Fatalf("bad response for %q", dest)
+		}
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") && !embedded {
+			t.Fatal("the full viewer must not be embedded")
+		}
+	}
+	req := httptest.NewRequest("GET", "/demo/v/1/raw", nil)
+	req.Header.Set("Sec-Fetch-Dest", "iframe")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Body.String() != html {
+		t.Fatal("changed the original file")
+	}
+}
