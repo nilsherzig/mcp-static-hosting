@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifacts</title>
+<style>
+body{max-width:56rem;margin:clamp(2rem,7vw,5rem) auto;padding:0 5%;font:16px/1.5 system-ui,sans-serif}
+h1,p,ul{margin:0}
+p,small,time{color:light-dark(#555,#bbb)}
+ul{list-style:none;padding:0;margin-top:2rem}
+li{border-top:1px solid light-dark(#ddd,#444)}
+a{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:space-between;padding:1rem .5rem;color:inherit;text-decoration:none}
+a:hover,a:focus-visible{background:light-dark(#f4f6fa,#292c33)}
+a:hover strong{text-decoration:underline}
+span{overflow-wrap:anywhere;min-width:0}
+small{display:block}
+time{font-size:.875rem;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<main>
+<h1>Artifacts</h1>
+{{if .}}
+<p>Most recently updated first</p>
+<ul>
+{{range .}}
+<li><a href="/{{.Path}}">
+<span><strong>{{.Name}}</strong><small>/{{.Path}} · {{.MediaType}} · v{{.Version}}</small></span>
+<time datetime="{{.Updated.Format "2006-01-02T15:04:05Z07:00"}}">{{.Updated.UTC.Format "02 Jan 2006 · 15:04 UTC"}}</time>
+</a></li>
+{{end}}
+</ul>
+{{else}}
+<p>No artifacts yet.</p>
+{{end}}
+</main>
+</body>
+</html>

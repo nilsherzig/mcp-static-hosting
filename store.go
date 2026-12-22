@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,9 +17,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const maxSize = 2 << 20
+const maxSize = 50 << 20
 
 type store struct {
+	uploads uploads
 	oauth   bool
 	db      *sql.DB
 	base    string
@@ -62,6 +64,7 @@ func openStore(file, base string) (*store, error) {
 }
 
 type revision struct {
+	Size       int       `json:"size_bytes"`
 	Deleted    bool      `json:"deleted"`
 	Path       string    `json:"path"`
 	Name       string    `json:"name"`
@@ -80,8 +83,11 @@ type fileData struct {
 }
 
 type lookup struct {
-	Path    string `json:"path" jsonschema:"Artifact path without leading slash"`
-	Version int    `json:"version,omitempty" jsonschema:"Positive version number. Omit for latest."`
+	metadataOnly bool
+	limitRead    bool
+	Chunk        int    `json:"chunk_number,omitempty" jsonschema:"One-based 1 MiB chunk, always base64. Stop after a short chunk or the last byte indicated by size_bytes."`
+	Path         string `json:"path" jsonschema:"Artifact path without leading slash"`
+	Version      int    `json:"version,omitempty" jsonschema:"Positive version number. Omit for latest."`
 }
 
 type deletion struct {
@@ -91,12 +97,13 @@ type deletion struct {
 
 type change struct {
 	remove    bool
+	UploadID  string  `json:"upload_id,omitempty" jsonschema:"Completed artifact_upload_chunk ID instead of content and encoding."`
 	Restore   int     `json:"restore_version,omitempty" jsonschema:"Copy content and media type from this positive version into a new revision. Keeps the current name and path unless explicitly changed."`
 	Path      string  `json:"path" jsonschema:"Current path or desired path on creation. Use lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit. Max 100 characters."`
 	Expected  int     `json:"expected_version" jsonschema:"0 creates a new artifact. Otherwise supply the current version from artifact_get."`
 	Name      string  `json:"name,omitempty" jsonschema:"Display name. Defaults to path on creation."`
 	NewPath   string  `json:"new_path,omitempty" jsonschema:"Move an existing artifact. Previous paths remain reserved aliases."`
-	Content   *string `json:"content,omitempty" jsonschema:"Complete file up to 2 MiB. Omit for metadata changes or restore_version."`
+	Content   *string `json:"content,omitempty" jsonschema:"Complete file up to 50 MiB after decoding. Use base64 for binary or heavily escaped text. Omit for metadata changes or restore_version."`
 	MediaType string  `json:"media_type,omitempty" jsonschema:"Defaults to text/html on creation. Also supports text/plain, text/css, text/javascript, application/json, image/png, image/jpeg, image/gif, image/webp, image/svg+xml, application/pdf and application/octet-stream."`
 	Encoding  string  `json:"encoding,omitempty" jsonschema:"utf-8 (default) or base64 for binary data"`
 }
@@ -118,13 +125,22 @@ type reader interface {
 }
 
 const fields = "path,name,version,updated,media_type,deleted"
+const readFields = fields + ",length(body)"
 const byPath = "artifact=(SELECT artifact FROM revisions WHERE path=? LIMIT 1)"
 
 func (s *store) read(ctx context.Context, q reader, key lookup) (string, revision, []byte, error) {
 	var id, stamp string
 	var r revision
 	var body []byte
-	err := q.QueryRowContext(ctx, "SELECT artifact,"+fields+",body FROM revisions WHERE "+byPath+" AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1", key.Path, key.Version, key.Version).Scan(&id, &r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted, &body)
+	const query = "SELECT artifact," + readFields + `,CASE
+ WHEN ? THEN NULL
+ WHEN ?>0 THEN substr(body,?,?)
+ WHEN ? AND length(body)>? THEN NULL
+ ELSE body END FROM revisions WHERE ` + byPath + " AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1"
+	err := q.QueryRowContext(ctx, query, key.metadataOnly, key.Chunk, 1+(key.Chunk-1)*chunkSize, chunkSize, key.limitRead, 4<<20, key.Path, key.Version, key.Version).Scan(&id, &r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted, &r.Size, &body)
+	if err == nil && key.limitRead && key.Chunk == 0 && r.Size > 4<<20 {
+		return "", r, nil, errors.New("use chunk_number starting at 1 for files over 4 MiB")
+	}
 	if err != nil {
 		return "", r, nil, err
 	}
@@ -134,10 +150,10 @@ func (s *store) read(ctx context.Context, q reader, key lookup) (string, revisio
 }
 
 func (s *store) list(ctx context.Context, path string) ([]revision, error) {
-	query := "SELECT " + fields + " FROM revisions "
+	query := "SELECT " + readFields + " FROM revisions "
 	var args []any
 	if path == "" {
-		query += "AS r WHERE version=(SELECT max(version) FROM revisions WHERE artifact=r.artifact) ORDER BY updated DESC"
+		query += "AS r WHERE version=(SELECT max(version) FROM revisions WHERE artifact=r.artifact)"
 	} else {
 		query += "WHERE " + byPath + " ORDER BY version DESC"
 		args = append(args, path)
@@ -151,7 +167,7 @@ func (s *store) list(ctx context.Context, path string) ([]revision, error) {
 	for rows.Next() {
 		var r revision
 		var stamp string
-		if err := rows.Scan(&r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted); err != nil {
+		if err := rows.Scan(&r.Path, &r.Name, &r.Version, &stamp, &r.MediaType, &r.Deleted, &r.Size); err != nil {
 			return nil, err
 		}
 		r.Updated, err = time.Parse(time.RFC3339Nano, stamp)
@@ -161,19 +177,31 @@ func (s *store) list(ctx context.Context, path string) ([]revision, error) {
 		r.links(s.base)
 		result = append(result, r)
 	}
+	if path == "" {
+		// RFC3339Nano omits trailing zeros, so lexical order can misorder subsecond edits.
+		slices.SortFunc(result, func(a, b revision) int {
+			if n := b.Updated.Compare(a.Updated); n != 0 {
+				return n
+			}
+			return strings.Compare(a.Path, b.Path)
+		})
+	}
 	return result, rows.Err()
 }
 
 func (s *store) save(ctx context.Context, c change) (revision, error) {
 	var zero revision
+	if c.UploadID != "" && (c.Content != nil || c.Encoding != "" || c.Restore != 0 || c.remove) {
+		return zero, errors.New("upload_id replaces content and cannot be combined with encoding or restore_version")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return zero, err
 	}
 	defer tx.Rollback()
-	id, r, body, err := s.read(ctx, tx, lookup{Path: c.Path})
+	id, r, body, err := s.read(ctx, tx, lookup{Path: c.Path, metadataOnly: c.Content != nil || c.UploadID != "" || c.remove || c.Restore != 0})
 	if errors.Is(err, sql.ErrNoRows) {
-		if c.Expected != 0 || c.Content == nil || c.NewPath != "" {
+		if c.Expected != 0 || (c.Content == nil && c.UploadID == "") || c.NewPath != "" {
 			return zero, errors.New("new artifacts require expected_version 0, path and content")
 		}
 		id = rand.Text()
@@ -225,6 +253,11 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 		if err != nil {
 			return zero, err
 		}
+	} else if c.UploadID != "" {
+		body, err = s.uploads.complete(c.UploadID)
+		if err != nil {
+			return zero, err
+		}
 	} else if c.Content == nil {
 		if c.Encoding != "" || c.Name == "" && c.NewPath == "" && c.MediaType == "" {
 			return zero, errors.New("provide content or a metadata change")
@@ -243,7 +276,7 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 		}
 	}
 	if len(body) > maxSize {
-		return zero, errors.New("file exceeds 2 MiB")
+		return zero, errors.New("file exceeds 50 MiB")
 	}
 	switch r.MediaType {
 	case "text/html", "text/plain", "text/css", "text/javascript", "application/json", "image/svg+xml":
@@ -254,6 +287,7 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 	default:
 		return zero, errors.New("unsupported media type")
 	}
+	r.Size = len(body)
 	r.Version++
 	r.Updated = time.Now().UTC()
 	r.links(s.base)
@@ -263,6 +297,9 @@ func (s *store) save(ctx context.Context, c change) (revision, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return zero, err
+	}
+	if c.UploadID != "" {
+		s.uploads.finish(c.UploadID)
 	}
 	logger(ctx).Info("artifact saved", "deleted", r.Deleted, "path", r.Path, "version", r.Version, "restored_from", c.Restore, "moved", c.Path != r.Path, "size", len(body), "media_type", r.MediaType)
 	s.mu.Lock()

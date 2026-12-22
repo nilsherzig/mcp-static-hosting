@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,26 @@ func requested(r *http.Request) (lookup, bool) {
 func serverError(w http.ResponseWriter, err error) {
 	log.Print(err)
 	http.Error(w, "Internal error", 500)
+}
+
+//go:embed index.html
+var indexHTML string
+var indexPage = template.Must(template.New("index").Parse(indexHTML))
+
+func (s *store) index(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	items, err := s.list(r.Context(), "")
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	items = slices.DeleteFunc(items, func(item revision) bool { return item.Deleted })
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := indexPage.Execute(w, items); err != nil {
+		log.Print(err)
+	}
 }
 
 func (s *store) view(w http.ResponseWriter, r *http.Request) {

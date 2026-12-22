@@ -51,6 +51,16 @@ func TestWorkflow(t *testing.T) {
 		return string(res.Result.StructuredContent)
 	}
 	request("POST", "/mcp", "", "bad", 401)
+	var staged progress
+	if err := json.Unmarshal([]byte(call("upload_chunk", `{"total_bytes":6,"offset":0,"content":"YWJj"}`)), &staged); err != nil || staged.ID == "" || staged.Next != 3 {
+		t.Fatal(staged, err)
+	}
+	request("GET", "/chunks", "", "", 404)
+	call("upload_chunk", fmt.Sprintf(`{"total_bytes":6,"offset":3,"content":"ZGVm","upload_id":%q}`, staged.ID))
+	call("save", fmt.Sprintf(`{"path":"chunks","expected_version":0,"upload_id":%q}`, staged.ID))
+	if got := call("get", `{"path":"chunks","chunk_number":1}`); !strings.Contains(got, `"content":"YWJjZGVm"`) || !strings.Contains(got, `"size_bytes":6`) {
+		t.Fatal(got)
+	}
 	call("save", `{"path":"guide","name":"<b>Guide</b>","expected_version":0,"content":"one"}`)
 	call("save", `{"path":"guide","expected_version":1,"content":"two"}`)
 	call("save", `{"path":"guide","expected_version":2,"new_path":"vpn"}`)
@@ -82,7 +92,7 @@ func TestWorkflow(t *testing.T) {
 	if got := call("list", `{"path":"guide"}`); strings.Count(got, `"version":`) != 4 {
 		t.Fatal(got)
 	}
-	if got := call("list", `{}`); strings.Count(got, `"version":`) != 1 {
+	if got := call("list", `{}`); strings.Count(got, `"version":`) != 2 {
 		t.Fatal(got)
 	}
 	marker := call("delete", `{"path":"vpn","expected_version":4}`)
@@ -287,5 +297,100 @@ func TestViewerInstructions(t *testing.T) {
 		if !strings.Contains(w.Body.String(), historyInstructions) {
 			t.Fatal(w.Body.String())
 		}
+	}
+}
+
+func TestIndexAndIndependentAsset(t *testing.T) {
+	s := testStore(t, ":memory:")
+	h := s.routes("secret")
+	get := func(path string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != status {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		return w
+	}
+	if !strings.Contains(get("/", 200).Body.String(), "No artifacts yet") {
+		t.Fatal("empty index")
+	}
+	get("/unknown/path", 404)
+	save := func(c change) revision {
+		t.Helper()
+		rev, err := s.save(t.Context(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev
+	}
+	asset := save(change{Path: "logo.png", Content: new("iVBORw0KGgo="), Encoding: "base64", MediaType: "image/png"})
+	tag := "<img src=\"" + asset.RawURL + "\">"
+	save(change{Path: "draft", Name: "<b>Guide</b>", Content: &tag})
+	save(change{Path: "draft", NewPath: "guide", Expected: 1, Content: new("edited " + tag)})
+	for _, path := range []string{"/guide/v/1/raw", "/guide/v/2/raw"} {
+		if !strings.Contains(get(path, 200).Body.String(), tag) {
+			t.Error(path)
+		}
+	}
+	raw := get("/logo.png/v/1/raw", 200)
+	if raw.Body.String() != "\x89PNG\r\n\x1a\n" || raw.Header().Get("Content-Type") != "image/png" || raw.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal("incorrect asset response")
+	}
+	if history, err := s.list(t.Context(), asset.Path); err != nil || len(history) != 1 {
+		t.Fatal("asset changed", err)
+	}
+	// Force timestamps whose textual order disagrees with chronology.
+	if _, err := s.db.Exec("UPDATE revisions SET updated=CASE WHEN path='guide' THEN '2026-01-01T00:00:00.1Z' ELSE '2026-01-01T00:00:00Z' END"); err != nil {
+		t.Fatal(err)
+	}
+	w := get("/", 200)
+	body := w.Body.String()
+	guide, logo := strings.Index(body, `href="/guide"`), strings.Index(body, `href="/logo.png"`)
+	if guide < 0 || logo <= guide || strings.Count(body, "<li>") != 2 || strings.Contains(body, "draft") || !strings.Contains(body, "&lt;b&gt;Guide&lt;/b&gt;") || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(body)
+	}
+	save(change{Path: asset.Path, Expected: 1, remove: true})
+	get("/logo.png/v/1/raw", 404)
+	if strings.Contains(get("/", 200).Body.String(), asset.Path) {
+		t.Fatal("offline asset exposed")
+	}
+}
+
+func TestChunkValidation(t *testing.T) {
+	s := testStore(t, ":memory:")
+	u := &s.uploads
+	p, err := u.appendChunk(chunk{Total: 2, Content: "YQ=="})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []chunk{
+		{Total: maxSize + 1, Content: "YQ=="},
+		{Total: 2, Content: "bad"},
+		{Total: 2, ID: p.ID, Content: "YQ=="},
+		{Total: 2, ID: p.ID, Offset: 1, Content: "YWE="},
+		{Total: 3, ID: p.ID, Offset: 1, Content: "YQ=="},
+	} {
+		if _, err := u.appendChunk(c); err == nil {
+			t.Fatal("accepted invalid chunk")
+		}
+	}
+	c := change{Path: "file", UploadID: p.ID}
+	if _, err := s.save(t.Context(), c); err == nil {
+		t.Fatal("published incomplete file")
+	}
+	if _, err := u.appendChunk(chunk{Total: 2, ID: p.ID, Offset: 1, Content: "Yg=="}); err != nil {
+		t.Fatal(err)
+	}
+	c.Content = new("invalid")
+	if _, err := s.save(t.Context(), c); err == nil {
+		t.Fatal("accepted ambiguous content")
+	}
+	c.Content = nil
+	if _, err := s.save(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.complete(p.ID); err == nil || u.reserved != 0 {
+		t.Fatal("upload ID still active")
 	}
 }
