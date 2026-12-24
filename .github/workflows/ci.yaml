@@ -1,8 +1,17 @@
 name: ci
+# Documentation alone does not need a test run or a new image.
 on:
   pull_request:
+    paths-ignore:
+      - "**/README.md"
+      - "**/CLAUDE.md"
+      - "**/AGENTS.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "**/README.md"
+      - "**/CLAUDE.md"
+      - "**/AGENTS.md"
 
 permissions:
   contents: read
